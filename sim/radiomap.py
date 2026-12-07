@@ -9,6 +9,8 @@ from sim.link import (rx_power_map_dbm, noise_dbm, H_TX,
                       SINR_THRESHOLD_DB, BANDWIDTH_HZ)
 
 SINR_CAP_DB = 30.0   # throughput normalizasyonu için SINR üst sınırı
+THR_CAP_MBPS = BANDWIDTH_HZ * np.log2(1 + 10 ** (SINR_CAP_DB / 10)) / 1e6   # tek kullanıcıya tüm bant: ~49.8 Mbps
+UTIL_NORM = np.log2(1 + THR_CAP_MBPS)
 
 
 class RadioMapBank:
@@ -82,23 +84,28 @@ class RadioMapBank:
         share = np.maximum(np.bincount(serving[covered], minlength=K), 1)
         # Adaptif modülasyonun üst sınırı: throughput hesabında SINR 30 dB'de doyar
         u_eff = np.minimum(u_sinr, 10 ** (SINR_CAP_DB / 10))
-        thr = np.where(covered, BANDWIDTH_HZ / share[serving] * np.log2(1 + u_eff), 0.0)
+        thr = np.where(covered, BANDWIDTH_HZ / share[serving] * np.log2(1 + u_eff), 0.0)   # bit/s; kapsanmayan = 0
+        thr_mbps = thr / 1e6
         return {
             "coverage_area": cov_area,
             "coverage_users": float(covered.mean()),
-            "total_throughput_mbps": float(thr.sum() / 1e6),
-            "min_user_throughput_mbps": float(thr.min() / 1e6),
+            "total_throughput_mbps": float(thr_mbps.sum()),
+            "mean_user_throughput_mbps": float(thr_mbps.mean()),   # TÜM kullanıcılar üzerinden ortalama
+            "min_user_throughput_mbps": float(thr_mbps.min()),
+            # Adil fayda: log-fayda; kapsanmayan kullanıcı 0 katkı verir, birkaç kullanıcıya yığılmayı caydırır
+            "utility": float(np.mean(np.log2(1 + thr_mbps)) / UTIL_NORM),
         }
 
     def objective(self, idx, w1=0.5, w2=0.5, d_min=500.0, pen_weight=0.5):
-        """J = w1*kapsama + w2*throughput_norm - ceza"""
+        """J = w1*kapsama + w2*fayda - ceza
+        kapsama = (alan kapsaması + kullanıcı kapsaması) / 2
+        fayda   = kullanıcı başına log-fayda (tüm kullanıcılar üzerinden, 0-1 arası)
+        ceza    = vericiler birbirine d_min'den yakınsa (kısıt ihlali)"""
         idx = np.asarray(idx)
-        K = len(idx)
         m = self.evaluate(idx)
         kapsama = 0.5 * (m["coverage_area"] + m["coverage_users"])
-        thr_norm = m["total_throughput_mbps"] * 1e6 / (K * BANDWIDTH_HZ * np.log2(1 + 10 ** (SINR_CAP_DB / 10)))
         penalty = 0.0
-        if K > 1:
+        if len(idx) > 1:
             d = pdist(self.sites[idx])
             penalty = pen_weight * float(np.sum(np.maximum(0.0, (d_min - d) / d_min)))
-        return w1 * kapsama + w2 * thr_norm - penalty
+        return w1 * kapsama + w2 * m["utility"] - penalty

@@ -49,6 +49,13 @@ def test_convergence_is_monotonic():
     h = pso(bank, K, np.random.default_rng(1))[2]
     assert np.all(np.diff(h) >= -1e-12)
 
+def test_single_user_hoarding_is_not_optimal():
+    # Optimizatör birkaç kullanıcıya yığılmamalı: kullanıcıların en az yarısını kapsamalı
+    km = kmeans_placement(bank, bank.users, K, np.random.default_rng(0))
+    best_pso = pso(bank, K, np.random.default_rng(1))[0]
+    assert bank.evaluate(best_pso)["coverage_users"] >= 0.5
+    assert bank.objective(best_pso) > bank.objective(km) - 0.05
+
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

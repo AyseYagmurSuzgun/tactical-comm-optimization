@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.ndimage import gaussian_filter
 from sim.terrain import sample_height 
+from sim.landcover import FOREST, URBAN
 
 C = 299_792_458.0   # ışık hızı (m/s)
 
@@ -64,17 +65,43 @@ def knife_edge_loss_db(v):
     return np.where(v > -0.78, loss, 0.0)
 
 
-def path_loss_map_db(elev, res, tx_xy, h_tx, h_rx, f_hz, n=2.7, sigma_db=4.0, seed=0):
-    """Toplam yol kaybı haritası (dB) = log-distance + gölgeleme + difraksiyon."""
+def clutter_loss_map_db(landcover, res, tx_xy, f_hz, n_samples=64):
+    """Arazi örtüsü kaybı: vericiden her hücreye giden yol boyunca ormanda ve yerleşimde geçen uzunluğa bağlı.
+    Orman: Weissberger yaprak kaybı modeli (f GHz, d m): 0.45 f^0.284 d (d<=14 m), 1.33 f^0.284 d^0.588 (14<d<=400 m).
+    Yerleşim: 0.04 dB/m, en çok 20 dB (varsayım, ayarlanabilir)."""
+    H, W = landcover.shape
+    xs = (np.arange(W) + 0.5) * res
+    ys = (np.arange(H) + 0.5) * res
+    X, Y = np.meshgrid(xs, ys)
+    rx, ry = X.ravel(), Y.ravel()
+    tx, ty = tx_xy
+    d = np.maximum(np.hypot(rx - tx, ry - ty), 1.0)
+    t = np.linspace(0, 1, n_samples)[1:-1][None, :]
+    px = tx + t * (rx - tx)[:, None]
+    py = ty + t * (ry - ty)[:, None]
+    j = np.clip((px / res).astype(int), 0, W - 1)
+    i = np.clip((py / res).astype(int), 0, H - 1)
+    cls = landcover[i, j]
+    d_for = d * (cls == FOREST).mean(axis=1)
+    d_urb = d * (cls == URBAN).mean(axis=1)
+    fg = f_hz / 1e9
+    loss_for = np.where(d_for <= 14, 0.45 * fg ** 0.284 * d_for,
+                        1.33 * fg ** 0.284 * np.minimum(d_for, 400.0) ** 0.588)
+    loss_urb = np.minimum(0.04 * d_urb, 20.0)
+    return (loss_for + loss_urb).reshape(H, W)
+
+
+def path_loss_map_db(elev, res, tx_xy, h_tx, h_rx, f_hz, n=2.7, sigma_db=4.0, seed=0, landcover=None):
     H, W = elev.shape
     xs = (np.arange(W) + 0.5) * res
     ys = (np.arange(H) + 0.5) * res
     X, Y = np.meshgrid(xs, ys)
     dz = (sample_height(elev, res, *tx_xy) + h_tx) - (elev + h_rx)
-    d3 = np.sqrt((X - tx_xy[0]) ** 2 + (Y - tx_xy[1]) ** 2 + dz ** 2)   # 3B mesafe
-
+    d3 = np.sqrt((X - tx_xy[0]) ** 2 + (Y - tx_xy[1]) ** 2 + dz ** 2)
     _, v = los_profile_maps(elev, res, tx_xy, h_tx, h_rx, f_hz)
     pl = log_distance_db(d3, f_hz, n)
     pl = pl + shadowing_map_db((H, W), sigma_db, rng=np.random.default_rng(seed))
     pl = pl + knife_edge_loss_db(v)
+    if landcover is not None:
+        pl = pl + clutter_loss_map_db(landcover, res, tx_xy, f_hz)
     return pl

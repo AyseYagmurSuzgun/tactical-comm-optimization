@@ -19,9 +19,8 @@ def noise_dbm(bandwidth_hz=BANDWIDTH_HZ, nf_db=NOISE_FIGURE_DB):
     return -174 + 10 * np.log10(bandwidth_hz) + nf_db
 
 
-def rx_power_map_dbm(elev, res, tx_xy, h_tx=H_TX, seed=0):
-    """Alınan güç = Tx gücü + kazançlar - yol kaybı  (dBm)"""
-    pl = path_loss_map_db(elev, res, tx_xy, h_tx, H_RX, F_HZ, seed=seed)
+def rx_power_map_dbm(elev, res, tx_xy, h_tx=H_TX, seed=0, landcover=None):
+    pl = path_loss_map_db(elev, res, tx_xy, h_tx, H_RX, F_HZ, seed=seed, landcover=landcover)
     return TX_POWER_DBM + TX_GAIN_DB + RX_GAIN_DB - pl
 
 
